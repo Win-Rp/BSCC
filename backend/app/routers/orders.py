@@ -16,6 +16,16 @@ from app.utils.api import fail, ok
 router = APIRouter(tags=["orders"])
 
 
+@router.post("/tasks/{task_no}/checkout-offer")
+def start_checkout_offer(task_no: str, locale: str | None = None):
+    try:
+        return ok(order_service.start_checkout_offer(task_no, locale))
+    except ValueError as exc:
+        if str(exc) == "TASK_NOT_FOUND":
+            raise fail("TASK_NOT_FOUND", "任务不存在", 404)
+        raise
+
+
 @router.post("/orders")
 def create_order(payload: OrderCreate, request: Request):
     try:
@@ -27,6 +37,7 @@ def create_order(payload: OrderCreate, request: Request):
                 payload.pay_channel or "alipay",
                 client_ip,
                 payload.locale,
+                expected_amount_cents=payload.expected_amount_cents,
             )
         )
     except ValueError as exc:
@@ -36,6 +47,8 @@ def create_order(payload: OrderCreate, request: Request):
             "TASK_NOT_FOUND": "任务不存在",
             "UNSUPPORTED_PAY_CHANNEL": "不支持的支付方式",
             "PAY_CHANNEL_DISABLED": "当前支付方式未启用，请先在后台完成配置",
+            "PRICE_CHANGED": "支付金额已更新，请确认后重新生成付款码",
+            "PROMO_WINDOW_TOO_SHORT": "剩余优惠时间不足，无法生成新的优惠付款码。倒计时结束后可按原价支付。",
         }
         raise fail(code, message_map.get(code, code), 400)
 

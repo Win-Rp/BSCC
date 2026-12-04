@@ -118,7 +118,7 @@ def list_orders(
         total = total_row["total"] if total_row else 0
         rows = conn.execute(
             f"""
-            SELECT o.order_no, t.task_no, o.status, o.amount_cents, o.b_file_count, o.contact,
+            SELECT o.order_no, t.task_no, o.status, o.pay_channel, o.amount_cents, o.b_file_count, o.contact,
                    o.created_at, o.paid_at
             FROM orders o JOIN tasks t ON t.id = o.task_id
             {where_sql}
@@ -208,7 +208,7 @@ def get_overview() -> dict[str, Any]:
         log_count = conn.execute("SELECT COUNT(*) AS total_logs FROM operation_logs").fetchone()
         recent_orders = conn.execute(
             """
-            SELECT o.order_no, t.task_no, o.status, o.amount_cents, o.b_file_count, o.contact,
+            SELECT o.order_no, t.task_no, o.status, o.pay_channel, o.amount_cents, o.b_file_count, o.contact,
                    o.created_at, o.paid_at
             FROM orders o
             JOIN tasks t ON t.id = o.task_id
@@ -545,6 +545,7 @@ def _format_settings(raw: dict[str, str]) -> dict[str, Any]:
         "free_b_file_limit": max(1, min(int(raw.get("free_b_file_limit", "1") or 1), 10)),
         "promo_enabled": raw.get("promo_enabled", "false").lower() == "true",
         "promo_price_per_b_file_cents": int(raw.get("promo_price_per_b_file_cents", "100") or 100),
+        "promo_order_countdown_seconds": max(120, min(int(raw.get("promo_order_countdown_seconds", "300") or 300), 86400)),
         "promo_ends_at": raw.get("promo_ends_at", ""),
         "promo_note": raw.get("promo_note", ""),
         "promo_badge": raw.get("promo_badge", "限时特惠"),

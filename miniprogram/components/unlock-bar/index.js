@@ -1,4 +1,4 @@
-const { formatMoney, formatCountdown, buildServerOffsetMs } = require("../../utils/format");
+const { formatMoney } = require("../../utils/format");
 
 function buildOfferModel(summary, promo) {
   if (!summary || !summary.payment_required) {
@@ -13,7 +13,7 @@ function buildOfferModel(summary, promo) {
   const effectiveAmount = effectiveUnit * bFileCount;
   const savings = Math.max(originalAmount - effectiveAmount, 0);
   const promoActive = Boolean(pricing.promo_active) && savings > 0;
-  const showCountdown = Boolean(pricing.show_countdown) && Boolean(pricing.promo_ends_at);
+  const orderCountdownSeconds = Math.max(120, Number(pricing.promo_order_countdown_seconds || 300));
 
   return {
     title: "解锁查重",
@@ -25,9 +25,7 @@ function buildOfferModel(summary, promo) {
     unitPriceText: effectiveUnit > 0 ? `${formatMoney(effectiveUnit)} / 份` : "",
     note: promoActive ? (pricing.promo_note || "") : "",
     lossAversion: promoActive ? (pricing.promo_loss_aversion_text || "") : "",
-    showCountdown,
-    promoEndsAt: showCountdown ? pricing.promo_ends_at : "",
-    serverNow: pricing.server_now || "",
+    orderCountdownSeconds,
     bFileCount
   };
 }
@@ -49,8 +47,7 @@ Component({
   },
 
   data: {
-    viewModel: null,
-    countdownText: ""
+    viewModel: null
   },
 
   observers: {
@@ -62,9 +59,6 @@ Component({
   lifetimes: {
     attached() {
       this.updateViewModel();
-    },
-    detached() {
-      this.stopCountdown();
     }
   },
 
@@ -72,39 +66,6 @@ Component({
     updateViewModel() {
       const viewModel = buildOfferModel(this.data.summary, this.data.promo);
       this.setData({ viewModel });
-      this.syncCountdown();
-    },
-
-    syncCountdown() {
-      const viewModel = this.data.viewModel;
-      if (!viewModel || !viewModel.showCountdown || !viewModel.promoEndsAt) {
-        this.stopCountdown();
-        this.setData({ countdownText: "" });
-        return;
-      }
-
-      this.stopCountdown();
-      this.countdownEndTs = Date.parse(viewModel.promoEndsAt);
-      this.countdownOffset = buildServerOffsetMs(viewModel.serverNow);
-      this.tickCountdown();
-      this.countdownTimer = setInterval(() => this.tickCountdown(), 1000);
-    },
-
-    tickCountdown() {
-      const remainingMs = Math.max(this.countdownEndTs - (Date.now() + this.countdownOffset), 0);
-      this.setData({
-        countdownText: formatCountdown(remainingMs)
-      });
-      if (remainingMs <= 0) {
-        this.stopCountdown();
-      }
-    },
-
-    stopCountdown() {
-      if (this.countdownTimer) {
-        clearInterval(this.countdownTimer);
-        this.countdownTimer = null;
-      }
     },
 
     handleUnlock() {

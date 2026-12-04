@@ -1,3 +1,7 @@
+import asyncio
+import logging
+from contextlib import suppress
+
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -6,9 +10,11 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.routers import admin, orders, support, tasks
 from app.database import init_db
+from app.services.orders import close_recent_expired_alipay_offers
 
 
 app = FastAPI(title="BSCC 标书查重系统 API", version="0.1.0")
+logger = logging.getLogger("bscc.orders")
 
 app.add_middleware(
     CORSMiddleware,
@@ -26,8 +32,27 @@ app.add_middleware(
 
 
 @app.on_event("startup")
-def on_startup() -> None:
+async def on_startup() -> None:
     init_db()
+    app.state.promo_expiry_worker = asyncio.create_task(close_expired_offers())
+
+
+@app.on_event("shutdown")
+async def on_shutdown() -> None:
+    worker = app.state.promo_expiry_worker
+    worker.cancel()
+    with suppress(asyncio.CancelledError):
+        await worker
+
+
+async def close_expired_offers() -> None:
+    # 支付宝付款码的有效期按整分钟设置，在页面截止后主动关单。
+    while True:
+        try:
+            await asyncio.to_thread(close_recent_expired_alipay_offers)
+        except Exception:
+            logger.exception("关闭已到期的支付宝优惠订单失败")
+        await asyncio.sleep(2)
 
 
 @app.get("/api/health")

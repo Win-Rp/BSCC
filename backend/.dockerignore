@@ -1,10 +1,13 @@
 .git
 .gitignore
+.env*
 .venv
 __pycache__
 *.pyc
 *.pyo
 *.pyd
+*.sqlite3
+*.db
 .pytest_cache
 tests
 data

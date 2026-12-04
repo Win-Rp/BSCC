@@ -82,16 +82,26 @@ def get_alipay_client() -> AliPay:
     return alipay_client
 
 
-def trade_precreate(out_trade_no: str, total_amount: float, subject: str, notify_url: str) -> dict:
+def trade_precreate(
+    out_trade_no: str,
+    total_amount: float,
+    subject: str,
+    notify_url: str,
+    qr_code_timeout_express: str | None = None,
+) -> dict:
     """
     扫码支付：生成二维码
     """
     alipay = get_alipay_client()
+    options = {}
+    if qr_code_timeout_express:
+        options["qr_code_timeout_express"] = qr_code_timeout_express
     result = alipay.api_alipay_trade_precreate(
         subject=subject,
         out_trade_no=out_trade_no,
         total_amount=f"{total_amount:.2f}",
-        notify_url=notify_url
+        notify_url=notify_url,
+        **options,
     )
     return result
 
@@ -102,6 +112,13 @@ def trade_query(out_trade_no: str) -> dict:
     alipay = get_alipay_client()
     result = alipay.api_alipay_trade_query(out_trade_no=out_trade_no)
     return result
+
+
+def close_order(out_trade_no: str) -> dict:
+    """Close an unpaid pre-created QR order."""
+    alipay = get_alipay_client()
+    return alipay.api_alipay_trade_close(out_trade_no=out_trade_no)
+
 
 def trade_refund(out_trade_no: str, refund_amount: float, out_request_no: str) -> dict:
     """

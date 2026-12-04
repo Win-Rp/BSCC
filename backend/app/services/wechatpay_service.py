@@ -57,6 +57,7 @@ def trade_native_precreate(
     body: str,
     notify_url: str,
     client_ip: str = "127.0.0.1",
+    time_expire: str | None = None,
 ) -> dict[str, Any]:
     config = _require_config()
     payload = {
@@ -72,6 +73,8 @@ def trade_native_precreate(
         "trade_type": "NATIVE",
         "product_id": out_trade_no,
     }
+    if time_expire:
+        payload["time_expire"] = time_expire
     return _call_wechat_api(UNIFIEDORDER_URL, payload)
 
 

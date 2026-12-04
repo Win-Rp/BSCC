@@ -247,6 +247,13 @@
                       <el-table :data="overviewData?.recent_orders || []" border>
                         <el-table-column prop="order_no" :label="translateText('订单号')" min-width="170" />
                         <el-table-column prop="task_no" :label="translateText('任务号')" min-width="170" />
+                        <el-table-column :label="translateText('支付方式')" width="110">
+                          <template #default="{ row }">
+                            <el-tag :type="row.pay_channel === 'wechat' ? 'success' : 'primary'">
+                              {{ row.pay_channel === 'wechat' ? translateText('微信支付') : (row.pay_channel === 'alipay' ? translateText('支付宝') : translateText('未知')) }}
+                            </el-tag>
+                          </template>
+                        </el-table-column>
                         <el-table-column prop="amount_cents" :label="translateText('金额')" width="110">
                           <template #default="{ row }">
                             {{ formatAmount(row.amount_cents) }}
@@ -316,6 +323,13 @@
                 >
                   <el-table-column prop="order_no" :label="translateText('订单号')" width="180" />
                   <el-table-column prop="task_no" :label="translateText('任务号')" width="180" />
+                  <el-table-column :label="translateText('支付方式')" width="110">
+                    <template #default="{ row }">
+                      <el-tag :type="row.pay_channel === 'wechat' ? 'success' : 'primary'">
+                        {{ row.pay_channel === 'wechat' ? translateText('微信支付') : (row.pay_channel === 'alipay' ? translateText('支付宝') : translateText('未知')) }}
+                      </el-tag>
+                    </template>
+                  </el-table-column>
                   <el-table-column
                     prop="contact"
                     :label="translateText('联系方式')"
@@ -450,11 +464,15 @@
                     </el-form-item>
                     <el-form-item :label="translateText('启用促销')">
                       <el-switch v-model="settingsForm.promo_enabled" />
-                      <span class="form-inline-tip">{{ translateText("开启后结果页和支付弹窗会显示活动价与倒计时") }}</span>
+                      <span class="form-inline-tip">{{ translateText("网页结果页打开时开始倒计时，支付订单沿用该截止时间") }}</span>
                     </el-form-item>
                     <el-form-item :label="translateText('优惠价(元)')">
                       <el-input-number v-model="settingsForm.promo_price_per_b_file_yuan" :min="0.01" :step="1" :precision="2" />
                       <span class="form-inline-tip">{{ translateText("活动期间的每份 B 标书优惠价，必须低于原价") }}</span>
+                    </el-form-item>
+                    <el-form-item :label="translateText('优惠倒计时（秒）')">
+                      <el-input-number v-model="settingsForm.promo_order_countdown_seconds" :min="120" :max="86400" :step="60" />
+                      <span class="form-inline-tip">{{ translateText("范围 120–86400 秒，默认 300 秒。网页结果页和支付弹窗共用倒计时，到期恢复原价。") }}</span>
                     </el-form-item>
                     <el-form-item :label="translateText('活动截止时间')">
                       <el-date-picker
@@ -463,7 +481,7 @@
                         value-format="YYYY-MM-DDTHH:mm:ss"
                         :placeholder="translateText('选择活动截止时间')"
                       />
-                      <div class="form-tip">{{ translateText("倒计时由服务端截止时间驱动，留空则不限制活动结束时间。") }}</div>
+                      <div class="form-tip">{{ translateText("活动截止时间先到时，优惠随活动结束。留空则只按优惠倒计时执行。") }}</div>
                     </el-form-item>
                     <el-form-item :label="translateText('活动标签')">
                       <el-input v-model="settingsForm.promo_badge" :placeholder="translateText('如：限时特惠')" />
@@ -474,11 +492,6 @@
                     <el-form-item :label="translateText('损失厌恶文案')">
                       <el-input v-model="settingsForm.promo_loss_aversion_text" :placeholder="translateText('如：错过后将恢复原价')" />
                     </el-form-item>
-                    <el-form-item :label="translateText('展示倒计时')">
-                      <el-switch v-model="settingsForm.promo_countdown_enabled" />
-                      <span class="form-inline-tip">{{ translateText("开启后在结果页和支付弹窗显示活动倒计时") }}</span>
-                    </el-form-item>
-
                     <el-form-item :label="translateText('结果预览条数')">
                       <el-input-number v-model="settingsForm.preview_segment_limit" :min="1" :max="20" />
                       <span class="form-inline-tip">{{ translateText("未支付时可查看的重复片段预览数量") }}</span>
@@ -835,6 +848,7 @@ const createDefaultSettingsForm = () => ({
   free_b_file_limit: 1,
   promo_enabled: false,
   promo_price_per_b_file_yuan: 1,
+  promo_order_countdown_seconds: 300,
   promo_ends_at: '',
   promo_note: translateText('限时活动，仅限当前批次查重任务'),
   promo_badge: translateText('限时特惠'),
@@ -1078,11 +1092,6 @@ const saveSettings = async () => {
     ElMessage.warning(translateText('优惠价必须低于原价'));
     return;
   }
-  if (settingsForm.promo_enabled && settingsForm.promo_countdown_enabled && !trimmedPromoEndsAt) {
-    ElMessage.warning(translateText('开启倒计时时请填写活动截止时间'));
-    return;
-  }
-
   const trimmedAlipayNotifyUrl = settingsForm.alipay_notify_url.trim();
   if (settingsForm.alipay_enabled && !trimmedAlipayNotifyUrl && !trimmedSiteBaseUrl) {
     ElMessage.warning(translateText('请填写网站域名或手动填写支付宝异步通知地址'));
@@ -1123,6 +1132,7 @@ const saveSettings = async () => {
       site_title: trimmedSiteTitle,
       promo_enabled: settingsForm.promo_enabled,
       promo_price_per_b_file_cents: promoPriceCents,
+      promo_order_countdown_seconds: settingsForm.promo_order_countdown_seconds,
       promo_ends_at: trimmedPromoEndsAt,
       promo_note: trimmedPromoNote,
       promo_badge: trimmedPromoBadge,
@@ -1164,6 +1174,7 @@ const saveSettings = async () => {
       settingsForm.site_title.trim() !== submittedSnapshot.site_title ||
       settingsForm.promo_enabled !== submittedSnapshot.promo_enabled ||
       yuanToCents(settingsForm.promo_price_per_b_file_yuan) !== submittedSnapshot.promo_price_per_b_file_cents ||
+      settingsForm.promo_order_countdown_seconds !== submittedSnapshot.promo_order_countdown_seconds ||
       settingsForm.promo_ends_at !== submittedSnapshot.promo_ends_at ||
       settingsForm.promo_note.trim() !== submittedSnapshot.promo_note ||
       settingsForm.promo_badge.trim() !== submittedSnapshot.promo_badge ||

@@ -13,6 +13,7 @@ DEFAULT_SETTINGS = {
     "free_b_file_limit": "1",
     "promo_enabled": "false",
     "promo_price_per_b_file_cents": "100",
+    "promo_order_countdown_seconds": "300",
     "promo_ends_at": "",
     "promo_note": "限时活动，仅限当前批次查重任务",
     "promo_badge": "限时特惠",

@@ -11,10 +11,10 @@ PRICING_SETTING_KEYS = (
     "price_per_b_file_cents",
     "promo_enabled",
     "promo_price_per_b_file_cents",
+    "promo_order_countdown_seconds",
     "promo_ends_at",
     "promo_note",
     "promo_badge",
-    "promo_countdown_enabled",
     "promo_loss_aversion_text",
 )
 
@@ -62,23 +62,8 @@ def load_pricing_settings(conn) -> dict[str, str]:
     return {row["key"]: row["value"] for row in rows}
 
 
-def build_public_pricing_payload(
-    raw: dict[str, Any], current_time: datetime | None = None, *, locale: str | None = None
-) -> dict[str, Any]:
-    pricing = _normalize_pricing(raw, current_time=current_time, locale=locale)
-    return {
-        "original_unit_price_cents": pricing["original_unit_price_cents"],
-        "promo_unit_price_cents": pricing["promo_unit_price_cents"],
-        "effective_unit_price_cents": pricing["effective_unit_price_cents"],
-        "promo_enabled": pricing["promo_enabled"],
-        "promo_active": pricing["promo_active"],
-        "show_countdown": pricing["show_countdown"],
-        "promo_note": pricing["promo_note"],
-        "promo_badge": pricing["promo_badge"],
-        "promo_loss_aversion_text": pricing["promo_loss_aversion_text"],
-        "promo_ends_at": pricing["promo_ends_at"],
-        "server_now": pricing["server_now"],
-    }
+def get_campaign_deadline(raw: dict[str, Any]) -> datetime | None:
+    return _parse_datetime(raw.get("promo_ends_at"))
 
 
 def build_order_pricing_payload(
@@ -90,7 +75,7 @@ def build_order_pricing_payload(
     current_time: datetime | None = None,
     locale: str | None = None,
 ) -> dict[str, Any]:
-    pricing = _normalize_pricing(raw, current_time=current_time, locale=locale)
+    pricing = build_public_pricing_payload(raw, current_time=current_time, locale=locale)
     safe_b_file_count = max(int(b_file_count or 1), 1)
     original_amount_cents = pricing["original_unit_price_cents"] * safe_b_file_count
     actual_unit_price = (
@@ -105,9 +90,11 @@ def build_order_pricing_payload(
     )
     savings_cents = max(original_amount_cents - actual_amount_cents, 0)
     discount_percent = round((savings_cents / original_amount_cents) * 100) if original_amount_cents else 0
+    promo_applied = actual_unit_price < pricing["original_unit_price_cents"]
     return {
-        **build_public_pricing_payload(raw, current_time=current_time, locale=locale),
+        **pricing,
         "b_file_count": safe_b_file_count,
+        "promo_active": promo_applied,
         "effective_unit_price_cents": actual_unit_price,
         "original_amount_cents": original_amount_cents,
         "effective_amount_cents": actual_amount_cents,
@@ -116,7 +103,7 @@ def build_order_pricing_payload(
     }
 
 
-def _normalize_pricing(
+def build_public_pricing_payload(
     raw: dict[str, Any], current_time: datetime | None = None, *, locale: str | None = None
 ) -> dict[str, Any]:
     current = current_time or now()
@@ -124,9 +111,8 @@ def _normalize_pricing(
     original_unit_price_cents = max(_to_int(raw.get("price_per_b_file_cents"), 1000), 1)
     promo_unit_price_cents = max(_to_int(raw.get("promo_price_per_b_file_cents"), 100), 1)
     promo_enabled = _to_bool(raw.get("promo_enabled"), False)
-    promo_ends_at = str(raw.get("promo_ends_at") or "").strip()
-    parsed_promo_end = _parse_datetime(promo_ends_at)
-    promo_in_time = not parsed_promo_end or parsed_promo_end > current
+    campaign_deadline = get_campaign_deadline(raw)
+    promo_in_time = campaign_deadline is None or campaign_deadline > current
     promo_active = (
         promo_enabled
         and promo_unit_price_cents < original_unit_price_cents
@@ -138,13 +124,17 @@ def _normalize_pricing(
         "effective_unit_price_cents": promo_unit_price_cents if promo_active else original_unit_price_cents,
         "promo_enabled": promo_enabled,
         "promo_active": promo_active,
-        "show_countdown": promo_active and _to_bool(raw.get("promo_countdown_enabled"), True) and bool(parsed_promo_end),
+        # 保留旧客户端字段，但禁止将活动总截止时间当作前台倒计时。
+        "show_countdown": False,
+        "promo_order_countdown_seconds": max(
+            120, min(_to_int(raw.get("promo_order_countdown_seconds"), 300), 86400)
+        ),
         "promo_note": _resolve_localized_setting("promo_note", raw.get("promo_note"), normalized_locale),
         "promo_badge": _resolve_localized_setting("promo_badge", raw.get("promo_badge"), normalized_locale),
         "promo_loss_aversion_text": _resolve_localized_setting(
             "promo_loss_aversion_text", raw.get("promo_loss_aversion_text"), normalized_locale
         ),
-        "promo_ends_at": parsed_promo_end.isoformat(timespec="seconds") if parsed_promo_end else "",
+        "promo_ends_at": "",
         "server_now": current.isoformat(timespec="seconds"),
     }
 

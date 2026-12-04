@@ -303,51 +303,30 @@
       </section>
       
       <aside class="side-stack">
-        <section v-if="summary?.payment_required" class="unlock-offer-card unlock-offer-card--sidebar">
-          <div class="unlock-offer-card__badge">{{ promoBadgeText }}</div>
-          <div class="unlock-offer-card__content">
-            <div class="unlock-offer-card__text">
-              <h3>{{ hasPromo ? translateText("先锁定优惠，再看完整详情") : translateText("支付后立即查看完整详情") }}</h3>
-              <p>
-                {{ translateText("完整解锁全部重复片段、格式相似项、元数据对比与关键字命中。") }}
-                <template v-if="hasPromo && promoSummary">
-                  {{ text("当前仅需 {price} / 每份对比文件，原价 {origin}，本次任务可立省 {save}。", {
-                    price: formatMoney(promoSummary.effective_unit_price_cents),
-                    origin: formatMoney(promoSummary.original_unit_price_cents),
-                    save: formatMoney(promoSummary.savings_cents)
-                  }) }}
-                </template>
-                <template v-else>
-                  {{ translateText("当前按标准价格解锁，支付后立即开放全部详情与后续回看权限。") }}
-                </template>
-              </p>
-              <div v-if="hasPromo" class="unlock-offer-card__promo-strip">
-                <span>{{ translateText("原价总额") }} {{ formatMoney(promoSummary?.original_amount_cents ?? 0) }}</span>
-                <span>{{ translateText("现价") }} {{ formatMoney(promoSummary?.effective_amount_cents ?? 0) }}</span>
-                <span>{{ translateText("立省") }} {{ promoDiscountText }}</span>
-              </div>
-              <div v-if="showPromoCountdown" class="unlock-offer-card__countdown">
-                <span>{{ translateText("距优惠结束仅剩") }}</span>
-                <strong>{{ promoCountdownText }}</strong>
-              </div>
-              <div class="unlock-offer-card__chips">
-                <span>{{ promoNoteText }}</span>
-                <span>{{ translateText("结果保留期内随时回看") }}</span>
-                <span>{{ promoLossAversionText }}</span>
-              </div>
-            </div>
-            <div class="unlock-offer-card__action">
-              <div class="unlock-offer-card__price">
-                {{ promoSummary ? formatMoney(promoSummary.effective_amount_cents) : translateText("生成订单后显示") }}
-              </div>
-              <div v-if="promoSummary" class="unlock-offer-card__price-note">
-                {{ summary?.b_file_count || 0 }} {{ translateText("份对比文件") }}
-              </div>
-              <el-button type="danger" class="unlock-offer-card__button" @click="paymentVisible = true">
-                {{ hasPromo ? translateText("立即锁定优惠") : translateText("立即支付解锁") }}
-              </el-button>
-            </div>
-          </div>
+        <section v-if="summary?.payment_required" class="unlock-offer-card">
+          <h3>{{ translateText("解锁完整报告") }}</h3>
+          <template v-if="checkoutPricing">
+            <CheckoutPrice
+              :amount-cents="checkoutAmountCents"
+              :original-amount-cents="hasPromo ? checkoutPricing.original_amount_cents : null"
+              :remaining-seconds="visiblePromoSeconds"
+            />
+            <p class="unlock-offer-card__note">
+              {{ summary.b_file_count }} {{ translateText("份对比文件") }}
+              <template v-if="hasPromo"> · {{ translateText("立省") }} {{ formatMoney(checkoutPricing.savings_cents) }}</template>
+            </p>
+            <el-button type="danger" class="unlock-offer-card__button" @click="paymentVisible = true">
+              {{ translateText("立即解锁") }}
+            </el-button>
+          </template>
+          <el-button
+            v-else
+            class="unlock-offer-card__button"
+            :loading="offerLoading"
+            @click="loadCheckoutOffer"
+          >
+            {{ translateText(offerLoading ? "正在加载价格" : "重新加载价格") }}
+          </el-button>
         </section>
 
         <!-- 接力到手机：内联小程序码，扫码在手机查看结果并可转发 -->
@@ -412,7 +391,15 @@
       </aside>
     </div>
 
-      <PaymentDialog v-model="paymentVisible" :task-no="taskNo" :b-file-count="summary?.b_file_count || 1" @paid="handlePaid" />
+      <PaymentDialog
+        v-model="paymentVisible"
+        :task-no="taskNo"
+        :pricing="checkoutPricing"
+        :remaining-seconds="visiblePromoSeconds"
+        @refresh-offer="loadCheckoutOffer"
+        @order-created="handleOrderCreated"
+        @paid="handlePaid"
+      />
     </el-card>
     </template>
   </section>
@@ -432,25 +419,26 @@ import {
 } from "@element-plus/icons-vue";
 import type { EChartsOption } from "echarts";
 import VChart from "vue-echarts";
+import CheckoutPrice from "@/components/CheckoutPrice.vue";
 import PaymentDialog from "@/components/PaymentDialog.vue";
 import { useAppI18n } from "@/composables/useAppI18n";
 import {
   getPreview,
-  getPublicSiteConfig,
+  startCheckoutOffer,
+  type CheckoutOffer,
   getDetail,
   getMiniTaskQrcode,
   getTaskSummary,
   getTaskStatus,
   type CompareDetail,
   type MatchSegment,
-  type PromoPricingSummary,
-  type PublicSiteConfig,
+  type OrderInfo,
   type SummaryResult,
   type TaskSummary
 } from "@/services/api";
 import { getTaskNo, saveTaskNo } from "@/services/session";
 import { isTaskProcessing as isProcessing } from "@/composables/useTaskState";
-import { buildPromoSummary, buildServerOffsetMs, formatCountdown, formatMoney, getRemainingMs } from "@/utils/promo";
+import { buildServerOffsetMs, formatMoney } from "@/utils/promo";
 
 interface RankRow {
   id: number;
@@ -470,11 +458,14 @@ const router = useRouter();
 const route = useRoute();
 const { locale, translateText } = useAppI18n();
 const summary = ref<TaskSummary | null>(null);
-const publicSiteConfig = ref<PublicSiteConfig | null>(null);
 const selectedResultId = ref<number>(Number(route.query.result || 0));
 const selectedDetail = ref<CompareDetail | null>(null);
 const previewMatches = ref<MatchSegment[]>([]);
 const paymentVisible = ref(false);
+const checkoutOffer = ref<CheckoutOffer | null>(null);
+const offerLoading = ref(false);
+const promoServerOffsetMs = ref(0);
+const promoNow = ref(Date.now());
 const loadingDetail = ref(false);
 const relayLoading = ref(false);
 const relayQrUrl = ref("");
@@ -483,8 +474,8 @@ isProcessing.value = true;
 const processingMessage = ref(translateText("正在查询任务状态..."));
 const detailError = ref("");
 let pollTimer: number | undefined;
-let promoTimer: number | undefined;
-const promoNow = ref(Date.now());
+let promoCardTimer: number | undefined;
+let offerRequest = 0;
 
 function text(source: string, params?: Record<string, string | number>) {
   return translateText(source).replace(/\{(\w+)\}/g, (_, key) => String(params?.[key] ?? ""));
@@ -517,15 +508,18 @@ const matchRows = computed(() => {
   return matches.slice(0, 5);
 });
 const totalMatches = computed(() => selectedDetail.value?.matches.length ?? previewMatches.value.length);
-const promoSummary = computed<PromoPricingSummary | null>(() => buildPromoSummary(publicSiteConfig.value?.promo, summary.value?.b_file_count || 1));
-const hasPromo = computed(() => Boolean(promoSummary.value?.promo_active));
-const promoBadgeText = computed(() => promoSummary.value?.promo_badge || translateText("限时特惠"));
-const promoNoteText = computed(() => hasPromo.value ? (promoSummary.value?.promo_note || translateText("完整明细立即开放")) : translateText("完整明细立即开放"));
-const promoLossAversionText = computed(() => hasPromo.value ? (promoSummary.value?.promo_loss_aversion_text || translateText("错过后将恢复原价")) : translateText("支付后立即开放完整详情"));
-const promoDiscountText = computed(() => `${promoSummary.value?.discount_percent ?? 0}%`);
-const promoServerOffsetMs = computed(() => buildServerOffsetMs(publicSiteConfig.value?.promo.server_now));
-const showPromoCountdown = computed(() => Boolean(promoSummary.value?.show_countdown && getRemainingMs(promoSummary.value, promoServerOffsetMs.value, promoNow.value) > 0));
-const promoCountdownText = computed(() => formatCountdown(getRemainingMs(promoSummary.value, promoServerOffsetMs.value, promoNow.value)));
+const checkoutPricing = computed(() => checkoutOffer.value?.pricing ?? null);
+const remainingSeconds = computed(() => {
+  const deadline = Date.parse(checkoutOffer.value?.promo_expires_at ?? "");
+  if (Number.isNaN(deadline)) return null;
+  return Math.max(0, Math.ceil((deadline - (promoNow.value + promoServerOffsetMs.value)) / 1000));
+});
+const hasPromo = computed(() => Boolean(checkoutPricing.value?.promo_active && remainingSeconds.value));
+const visiblePromoSeconds = computed(() => hasPromo.value || remainingSeconds.value === 0 ? remainingSeconds.value : null);
+const checkoutAmountCents = computed(() => {
+  const pricing = checkoutPricing.value;
+  return (hasPromo.value ? pricing?.effective_amount_cents : pricing?.original_amount_cents) ?? 0;
+});
 
 // ECharts 选项：总排行柱状图
 const rankChartOption = computed<EChartsOption>(() => {
@@ -702,16 +696,36 @@ async function loadSummary() {
     return;
   }
 
-  summary.value = await getTaskSummary(taskNo.value);
-  saveTaskNo(summary.value.task_no);
+  const requestedTask = taskNo.value;
+  const result = await getTaskSummary(requestedTask);
+  if (requestedTask !== taskNo.value) return;
+
+  summary.value = result;
+  saveTaskNo(result.task_no);
+  if (result.payment_required) void loadCheckoutOffer();
 
   if (!selectedResultId.value) {
-    selectedResultId.value = summary.value.results[0]?.compare_result_id ?? 0;
+    selectedResultId.value = result.results[0]?.compare_result_id ?? 0;
   }
 }
 
-async function loadPublicSiteConfig() {
-  publicSiteConfig.value = await getPublicSiteConfig(locale.value);
+async function loadCheckoutOffer() {
+  if (!summary.value?.payment_required || summary.value.task_no !== taskNo.value) return;
+  const requestId = ++offerRequest;
+  offerLoading.value = true;
+  try {
+    const offer = await startCheckoutOffer(taskNo.value, locale.value);
+    if (requestId !== offerRequest) return;
+    promoServerOffsetMs.value = buildServerOffsetMs(offer.pricing?.server_now);
+    promoNow.value = Date.now();
+    checkoutOffer.value = offer;
+  } catch (error) {
+    if (requestId === offerRequest) {
+      ElMessage.error(error instanceof Error ? error.message : translateText("加载失败"));
+    }
+  } finally {
+    if (requestId === offerRequest) offerLoading.value = false;
+  }
 }
 
 async function loadEvidence(forceMessage = false) {
@@ -748,9 +762,27 @@ async function loadEvidence(forceMessage = false) {
 
 async function handlePaid() {
   paymentVisible.value = false;
+  offerRequest++;
+  offerLoading.value = false;
+  checkoutOffer.value = null;
   await loadSummary();
   await loadEvidence(true);
 }
+
+function handleOrderCreated(order: OrderInfo) {
+  if (order.task_no !== taskNo.value || !order.promo_expires_at) return;
+  promoNow.value = Date.now();
+  checkoutOffer.value = { pricing: order.pricing, promo_expires_at: order.promo_expires_at };
+}
+
+watch(hasPromo, (active) => {
+  window.clearInterval(promoCardTimer);
+  if (active) {
+    promoCardTimer = window.setInterval(() => {
+      promoNow.value = Date.now();
+    }, 250);
+  }
+});
 
 function copyTaskLink() {
   navigator.clipboard.writeText(taskNo.value).then(() => {
@@ -873,13 +905,6 @@ onMounted(async () => {
   }
 
   try {
-    await loadPublicSiteConfig().catch(() => {
-      publicSiteConfig.value = null;
-    });
-    promoNow.value = Date.now();
-    promoTimer = window.setInterval(() => {
-      promoNow.value = Date.now();
-    }, 1000);
     // 开始轮询，替代原有的 Progress 逻辑
     await pollTaskStatus();
     void loadRelayQr(isProcessing.value ? "progress" : "results");
@@ -895,14 +920,19 @@ onMounted(async () => {
 
 onUnmounted(() => {
   window.clearInterval(pollTimer);
-  window.clearInterval(promoTimer);
+  window.clearInterval(promoCardTimer);
+  offerRequest++;
+});
+
+watch(taskNo, () => {
+  offerRequest++;
+  offerLoading.value = false;
+  checkoutOffer.value = null;
+  paymentVisible.value = false;
 });
 
 watch(locale, () => {
-  if (!taskNo.value) return;
-  void loadPublicSiteConfig().catch(() => {
-    publicSiteConfig.value = null;
-  });
+  void loadCheckoutOffer();
 });
 
 watch(isProcessing, (processing) => {
@@ -1266,220 +1296,44 @@ watch(isProcessing, (processing) => {
 }
 
 .unlock-offer-card {
-  position: relative;
-  padding: 28px 24px 22px;
-  border-radius: 20px;
-  background:
-    radial-gradient(circle at top right, rgba(245, 108, 108, 0.18), transparent 36%),
-    linear-gradient(135deg, rgba(17, 17, 17, 0.98), rgba(54, 32, 18, 0.95));
-  color: #fff7ee;
-  overflow: hidden;
-  box-shadow: 0 20px 40px rgba(17, 17, 17, 0.16);
-}
-
-.unlock-offer-card--sidebar {
-  padding: 24px 20px 20px;
-}
-
-.unlock-offer-card::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background:
-    linear-gradient(120deg, rgba(255, 255, 255, 0.06), transparent 38%),
-    repeating-linear-gradient(
-      -45deg,
-      transparent,
-      transparent 16px,
-      rgba(255, 255, 255, 0.025) 16px,
-      rgba(255, 255, 255, 0.025) 32px
-    );
-  pointer-events: none;
-}
-
-.unlock-offer-card__badge {
-  position: absolute;
-  top: 14px;
-  right: 16px;
-  z-index: 1;
-  padding: 6px 12px;
-  border-radius: 999px;
-  background: linear-gradient(135deg, #ffe08a, #ffb347);
-  color: #3c2200;
-  font-size: 12px;
-  font-weight: 800;
-  letter-spacing: 0.8px;
-  box-shadow: 0 8px 18px rgba(255, 179, 71, 0.28);
-}
-
-.unlock-offer-card__content {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-end;
-  gap: 24px;
-}
-
-.unlock-offer-card__text h3 {
-  margin: 0 0 10px;
-  font-size: 24px;
-  line-height: 1.3;
-  color: #ffffff;
-}
-
-.unlock-offer-card__text p {
-  margin: 0;
-  max-width: 680px;
-  font-size: 14px;
-  line-height: 1.8;
-  color: rgba(255, 247, 238, 0.88);
-}
-
-.unlock-offer-card__origin-price {
-  text-decoration: line-through;
-  color: rgba(255, 247, 238, 0.64);
-}
-
-.unlock-offer-card__promo-strip {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-top: 16px;
-}
-
-.unlock-offer-card__promo-strip span,
-.unlock-offer-card__countdown {
-  padding: 8px 12px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  font-size: 12px;
-  color: rgba(255, 247, 238, 0.92);
-}
-
-.unlock-offer-card__countdown {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: 14px;
-}
-
-.unlock-offer-card__countdown strong {
-  font-size: 15px;
-  color: #ffe08a;
-  letter-spacing: 1px;
-}
-
-.unlock-offer-card__chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-top: 16px;
-}
-
-.unlock-offer-card__chips span {
-  padding: 8px 12px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  font-size: 12px;
-  color: rgba(255, 247, 238, 0.94);
-}
-
-.unlock-offer-card__action {
-  min-width: 220px;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
+  display: grid;
   gap: 12px;
+  padding: 20px;
+  border: 1px solid #eee3de;
+  border-radius: 16px;
+  background: #fffdfb;
 }
 
-.unlock-offer-card__price {
-  font-size: 28px;
-  font-weight: 800;
-  letter-spacing: 0.4px;
-  color: #ffe08a;
+.unlock-offer-card h3 {
+  margin: 0;
+  color: #22201e;
+  font-size: 18px;
+  font-weight: 700;
 }
 
-.unlock-offer-card__price-note {
-  font-size: 12px;
-  color: rgba(255, 247, 238, 0.72);
+.unlock-offer-card__note {
+  margin: 0;
+  color: #56504d;
+  font-size: 13px;
 }
 
 .unlock-offer-card__button {
-  min-width: 200px;
-  height: 48px;
-  border: none;
-  border-radius: 999px;
-  background: linear-gradient(135deg, #ff7a59, #ff3d54);
-  color: #fff;
-  font-size: 16px;
-  font-weight: 700;
-  box-shadow: 0 16px 30px rgba(255, 61, 84, 0.32);
-}
-
-.unlock-offer-card__button:hover {
-  background: linear-gradient(135deg, #ff6d4a, #ff304c);
-}
-
-.unlock-offer-card--sidebar .unlock-offer-card__content {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 18px;
-}
-
-.unlock-offer-card--sidebar .unlock-offer-card__text h3 {
-  font-size: 20px;
-  line-height: 1.35;
-  padding-right: 88px;
-}
-
-.unlock-offer-card--sidebar .unlock-offer-card__text p {
-  max-width: none;
-  line-height: 1.7;
-}
-
-.unlock-offer-card--sidebar .unlock-offer-card__action {
-  min-width: auto;
-  padding: 16px;
-  border-radius: 16px;
-  align-items: stretch;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-}
-
-.unlock-offer-card--sidebar .unlock-offer-card__price {
-  font-size: 30px;
-  line-height: 1;
-}
-
-.unlock-offer-card--sidebar .unlock-offer-card__button {
   width: 100%;
-  min-width: 0;
+  min-height: 42px;
+  border-radius: 9px;
+  font-weight: 650;
+}
+
+.unlock-offer-card__button.el-button--danger {
+  --el-button-bg-color: #b91c35;
+  --el-button-border-color: #b91c35;
+  --el-button-hover-bg-color: #a51930;
+  --el-button-hover-border-color: #a51930;
 }
 
 @media (max-width: 900px) {
   .chart-panel {
     padding: 16px;
-  }
-
-  .unlock-offer-card__content {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .unlock-offer-card__action {
-    min-width: auto;
-    align-items: stretch;
-  }
-
-  .unlock-offer-card__button {
-    width: 100%;
-  }
-
-  .unlock-offer-card--sidebar .unlock-offer-card__text h3 {
-    padding-right: 72px;
   }
 }
 

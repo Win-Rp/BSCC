@@ -8,7 +8,7 @@ const {
   buildServerOffsetMs
 } = require("../../utils/format");
 
-function buildPricingCard(pricing) {
+function buildPricingCard(pricing, orderPromoExpiresAt) {
   if (!pricing) {
     return null;
   }
@@ -18,11 +18,18 @@ function buildPricingCard(pricing) {
   const effectiveAmount = Number(pricing.effective_amount_cents || pricing.effective_unit_price_cents * count || 0);
   const savings = Number(pricing.savings_cents !== undefined ? pricing.savings_cents : Math.max(originalAmount - effectiveAmount, 0));
   const discountPercent = Number(pricing.discount_percent !== undefined ? pricing.discount_percent : 0);
-  const promoActive = Boolean(pricing.promo_active);
-  const showCountdown = Boolean(pricing.show_countdown);
+  const configuredPromoActive = Boolean(pricing.promo_active);
   const serverNow = pricing.server_now || "";
-  const promoEndsAt = pricing.promo_ends_at || "";
-  const remainingMs = showCountdown && promoEndsAt ? Math.max(Date.parse(promoEndsAt) - (Date.now() + buildServerOffsetMs(serverNow)), 0) : 0;
+  const promoExpiresAt = orderPromoExpiresAt || "";
+  const showCountdown = configuredPromoActive && Boolean(orderPromoExpiresAt);
+  const remainingMs = showCountdown && promoExpiresAt
+    ? Math.max(Date.parse(promoExpiresAt) - (Date.now() + buildServerOffsetMs(serverNow)), 0)
+    : 0;
+  const countdownEnded = showCountdown && remainingMs <= 0;
+  const promoActive = configuredPromoActive && !countdownEnded;
+  const currentAmount = promoActive ? effectiveAmount : originalAmount;
+  const currentUnit = promoActive ? effectiveAmount / count : originalAmount / count;
+  const currentSavings = promoActive ? savings : 0;
 
   return {
     promoActive,
@@ -32,14 +39,14 @@ function buildPricingCard(pricing) {
     note: pricing.promo_note || "",
     lossAversion: pricing.promo_loss_aversion_text || "",
     unitOriginalText: formatMoney(originalAmount / count),
-    unitEffectiveText: formatMoney(effectiveAmount / count),
+    unitEffectiveText: formatMoney(currentUnit),
     originalAmountText: formatMoney(originalAmount),
-    effectiveAmountText: formatMoney(effectiveAmount),
-    savingsText: formatMoney(savings),
-    discountPercent,
+    effectiveAmountText: formatMoney(currentAmount),
+    savingsText: formatMoney(currentSavings),
+    discountPercent: promoActive ? discountPercent : 0,
     countdownText: formatCountdown(remainingMs),
-    countdownEnded: remainingMs <= 0,
-    promoEndsAt,
+    countdownEnded,
+    promoExpiresAt,
     serverNow
   };
 }
@@ -104,7 +111,8 @@ function buildOrderCard(data, fallbackChannel) {
     statusText: getOrderStatusText(data.status),
     payChannelText: getPayChannelText(data.pay_channel || fallbackChannel),
     pricing: data.pricing || null,
-    pricingCard: buildPricingCard(data.pricing)
+    promoExpiresAt: data.promo_expires_at || "",
+    pricingCard: buildPricingCard(data.pricing, data.promo_expires_at)
   };
 }
 
@@ -123,6 +131,19 @@ function buildStatusCard(data, fallbackOrderNo) {
     paidAt: payload.paid_at ? formatDateTime(payload.paid_at) : "待支付",
     payChannelText: getPayChannelText(payload.pay_channel),
     taskNo: payload.task_no || ""
+  };
+}
+
+function mergeOrderStatus(orderCard, statusData) {
+  if (!orderCard || !statusData) {
+    return orderCard;
+  }
+  const closed = statusData.status === "closed";
+  return {
+    ...orderCard,
+    status: statusData.status || orderCard.status,
+    statusText: getOrderStatusText(statusData.status || orderCard.status),
+    qrCodeURL: closed ? "" : orderCard.qrCodeURL
   };
 }
 
@@ -161,6 +182,9 @@ Page({
   },
 
   onShow() {
+    if (this.data.orderCard) {
+      this.startCountdown();
+    }
     if (this.data.orderNo) {
       this.queryOrderStatus({ silent: true });
       this.startOrderPolling();
@@ -282,7 +306,8 @@ Page({
       refreshing: false,
       taskNo: data.task_no || this.data.taskNo,
       orderNo: data.order_no || this.data.orderNo,
-      statusCard: buildStatusCard(data, this.data.orderNo)
+      statusCard: buildStatusCard(data, this.data.orderNo),
+      orderCard: mergeOrderStatus(this.data.orderCard, data)
     });
 
     if (!this.data.orderCard && data.order_no) {
@@ -371,7 +396,8 @@ Page({
           this.setData({
             taskNo: data.task_no || this.data.taskNo,
             orderNo: data.order_no || this.data.orderNo,
-            statusCard: buildStatusCard(data, this.data.orderNo)
+            statusCard: buildStatusCard(data, this.data.orderNo),
+            orderCard: mergeOrderStatus(this.data.orderCard, data)
           });
 
           if (!this.data.orderCard && data.order_no) {
@@ -405,13 +431,13 @@ Page({
 
   startCountdown() {
     const pricingCard = this.data.orderCard && this.data.orderCard.pricingCard;
-    if (!pricingCard || !pricingCard.showCountdown || !pricingCard.promoEndsAt) {
+    if (!pricingCard || !pricingCard.showCountdown || !pricingCard.promoExpiresAt) {
       this.setData({ countdownText: "" });
       return;
     }
 
     this.stopCountdown();
-    this.countdownEndTs = Date.parse(pricingCard.promoEndsAt) - 0;
+    this.countdownEndTs = Date.parse(pricingCard.promoExpiresAt) - 0;
     this.countdownOffset = buildServerOffsetMs(pricingCard.serverNow);
     this.tickCountdown();
     this.countdownTimer = setInterval(() => this.tickCountdown(), 1000);
@@ -419,8 +445,26 @@ Page({
 
   tickCountdown() {
     const remainingMs = Math.max(this.countdownEndTs - (Date.now() + this.countdownOffset), 0);
+    const currentOrderCard = this.data.orderCard;
+    let orderCard = currentOrderCard;
+    if (remainingMs <= 0 && currentOrderCard && currentOrderCard.pricingCard && currentOrderCard.pricingCard.promoActive) {
+      const pricingCard = currentOrderCard.pricingCard;
+      orderCard = {
+        ...currentOrderCard,
+        pricingCard: {
+          ...pricingCard,
+          promoActive: false,
+          countdownEnded: true,
+          effectiveAmountText: pricingCard.originalAmountText,
+          unitEffectiveText: pricingCard.unitOriginalText,
+          savingsText: formatMoney(0),
+          discountPercent: 0
+        }
+      };
+    }
     this.setData({
-      countdownText: formatCountdown(remainingMs)
+      countdownText: formatCountdown(remainingMs),
+      orderCard
     });
     if (remainingMs <= 0) {
       this.stopCountdown();

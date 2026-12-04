@@ -1,6 +1,6 @@
 import json
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Response
 
 from app.database import db_session
 from app.services.pricing import build_public_pricing_payload
@@ -26,7 +26,7 @@ def support():
 
 
 @router.get("/public/site-config")
-def public_site_config(locale: str | None = None):
+def public_site_config(response: Response, locale: str | None = None):
     with db_session() as conn:
         rows = conn.execute(
             """
@@ -40,10 +40,10 @@ def public_site_config(locale: str | None = None):
                 'price_per_b_file_cents',
                 'promo_enabled',
                 'promo_price_per_b_file_cents',
+                'promo_order_countdown_seconds',
                 'promo_ends_at',
                 'promo_note',
                 'promo_badge',
-                'promo_countdown_enabled',
                 'promo_loss_aversion_text',
                 'notify_template_id',
                 'mp_qrcode_url'
@@ -51,6 +51,7 @@ def public_site_config(locale: str | None = None):
             """
         ).fetchall()
         settings = {row["key"]: row["value"] for row in rows}
+    response.headers["Cache-Control"] = "no-store"
     return ok(
         {
             "site_title": settings.get("site_title", "标书查重系统"),

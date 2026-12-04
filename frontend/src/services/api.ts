@@ -58,6 +58,7 @@ export interface PromoPricingConfig {
   promo_enabled: boolean;
   promo_active: boolean;
   show_countdown: boolean;
+  promo_order_countdown_seconds: number;
   promo_note: string;
   promo_badge: string;
   promo_loss_aversion_text: string;
@@ -71,6 +72,11 @@ export interface PromoPricingSummary extends PromoPricingConfig {
   effective_amount_cents: number;
   savings_cents: number;
   discount_percent: number;
+}
+
+export interface CheckoutOffer {
+  pricing: PromoPricingSummary | null;
+  promo_expires_at: string | null;
 }
 
 export interface PositionInfo {
@@ -144,6 +150,7 @@ export interface OrderInfo {
   payment_message?: string | null;
   status: string;
   pay_channel: "alipay" | "wechat";
+  promo_expires_at: string | null;
   pricing: PromoPricingSummary;
 }
 
@@ -154,6 +161,10 @@ export interface OrderStatus {
   unlock_status: string;
   paid_at: string | null;
   pay_channel: "alipay" | "wechat";
+  promo_expires_at: string | null;
+  amount_cents?: number;
+  b_file_count?: number;
+  pricing?: PromoPricingSummary;
 }
 
 export interface RecoverResult {
@@ -171,6 +182,7 @@ export interface AdminOrderRow {
   order_no: string;
   task_no: string;
   status: string;
+  pay_channel: "alipay" | "wechat";
   amount_cents: number;
   b_file_count: number;
   contact: string;
@@ -277,6 +289,7 @@ export interface AdminSettings {
   free_b_file_limit: number;
   promo_enabled: boolean;
   promo_price_per_b_file_cents: number;
+  promo_order_countdown_seconds: number;
   promo_ends_at: string;
   promo_note: string;
   promo_badge: string;
@@ -324,6 +337,13 @@ export function getTaskSummary(taskNo: string) {
   return request<TaskSummary>(`/api/tasks/${taskNo}/summary`);
 }
 
+export function startCheckoutOffer(taskNo: string, locale: string) {
+  return request<CheckoutOffer>(
+    `/api/tasks/${encodeURIComponent(taskNo)}/checkout-offer?locale=${encodeURIComponent(locale)}`,
+    { method: "POST" }
+  );
+}
+
 export function getPreview(taskNo: string, compareResultId: number) {
   return request<{ compare_result_id: number; segments: MatchSegment[] }>(
     `/api/tasks/${taskNo}/results/${compareResultId}/preview`
@@ -342,11 +362,17 @@ export function getOriginalFileBUrl(taskNo: string, compareResultId: number) {
   return `${API_BASE_URL}/api/tasks/${encodeURIComponent(taskNo)}/file/b/${compareResultId}`;
 }
 
-export function createOrder(taskNo: string, contact: string, payChannel: "alipay" | "wechat", locale?: string) {
+export function createOrder(taskNo: string, contact: string, payChannel: "alipay" | "wechat", locale: string, expectedAmountCents: number) {
   return request<OrderInfo>("/api/orders", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ task_no: taskNo, contact, pay_channel: payChannel, ...(locale ? { locale } : {}) })
+    body: JSON.stringify({
+      task_no: taskNo,
+      contact,
+      pay_channel: payChannel,
+      locale,
+      expected_amount_cents: expectedAmountCents
+    })
   });
 }
 

@@ -12,9 +12,9 @@
   </view>
   <view class="unlock-card__unit" wx:if="{{viewModel.unitPriceText}}">{{viewModel.unitPriceText}} · 共 {{viewModel.bFileCount}} 份对比文件</view>
 
-  <view class="unlock-card__countdown" wx:if="{{viewModel.showCountdown && countdownText}}">
-    <text class="unlock-card__countdown-label">距优惠结束</text>
-    <text class="unlock-card__countdown-value">{{countdownText}}</text>
+  <view class="unlock-card__countdown" wx:if="{{viewModel.promoActive}}">
+    <text class="unlock-card__countdown-label">下单后单笔优惠倒计时</text>
+    <text class="unlock-card__countdown-value">{{viewModel.orderCountdownSeconds}} 秒</text>
   </view>
 
   <view class="unlock-card__note" wx:if="{{viewModel.note}}">{{viewModel.note}}</view>

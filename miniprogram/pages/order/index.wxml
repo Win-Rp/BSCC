@@ -21,7 +21,7 @@
     </view>
 
     <view class="danger" wx:if="{{errorText}}">{{errorText}}</view>
-    <button class="btn-primary create-btn" loading="{{loading}}" bindtap="createOrder">创建订单</button>
+    <button class="btn-primary create-btn" loading="{{loading}}" disabled="{{orderCard && orderCard.pricingCard.promoActive && !orderCard.pricingCard.countdownEnded && statusCard.status === 'pending'}}" bindtap="createOrder">{{orderCard && orderCard.pricingCard.countdownEnded ? '按原价重新生成订单' : (orderCard ? '重新生成支付订单' : '创建订单')}}</button>
   </view>
 
   <!-- 促销定价卡片 -->
@@ -45,9 +45,13 @@
     </view>
 
     <view class="pricing-card__countdown" wx:if="{{orderCard.pricingCard.showCountdown && !orderCard.pricingCard.countdownEnded}}">
-      <text class="pricing-card__countdown-label">距活动结束</text>
+      <text class="pricing-card__countdown-label">本单优惠剩余</text>
       <text class="pricing-card__countdown-value">{{countdownText}}</text>
       <text class="pricing-card__countdown-loss">{{orderCard.pricingCard.lossAversion}}</text>
+    </view>
+    <view class="pricing-card__countdown pricing-card__countdown--expired" wx:if="{{orderCard.pricingCard.countdownEnded}}">
+      <text class="pricing-card__countdown-label">优惠已结束，价格已恢复原价</text>
+      <text class="pricing-card__countdown-loss">本单二维码正在关闭，请按原价重新生成订单。</text>
     </view>
     <view class="pricing-card__note" wx:if="{{orderCard.pricingCard.note}}">{{orderCard.pricingCard.note}}</view>
     <view class="pricing-card__note pricing-card__note--loss" wx:if="{{orderCard.pricingCard.promoActive && orderCard.pricingCard.lossAversion && !orderCard.pricingCard.showCountdown}}">{{orderCard.pricingCard.lossAversion}}</view>
@@ -79,9 +83,10 @@
     </view>
     <view class="order-line">支付方式：{{orderCard.payChannelText}}</view>
     <view class="order-line">B 文件数：{{orderCard.bFileCount}}</view>
-    <view class="order-line">应付金额：{{orderCard.amountText}}</view>
+    <view class="order-line">{{orderCard.pricingCard.countdownEnded ? '原优惠订单金额' : '应付金额'}}：{{orderCard.amountText}}</view>
     <view class="order-line">订单状态：{{orderCard.statusText}}</view>
-    <image wx:if="{{orderCard.qrCodeURL}}" class="qr-image" mode="aspectFit" src="{{orderCard.qrCodeURL}}" />
+    <image wx:if="{{orderCard.qrCodeURL && !orderCard.pricingCard.countdownEnded && statusCard.status !== 'closed'}}" class="qr-image" mode="aspectFit" src="{{orderCard.qrCodeURL}}" />
+    <view class="qr-empty" wx:elif="{{orderCard.pricingCard.countdownEnded || statusCard.status === 'closed'}}">本单支付二维码已失效，请按当前价格重新生成订单。</view>
     <view class="qr-empty" wx:else>当前订单暂未返回支付二维码，请根据系统提示完成支付，或稍后手动刷新状态。</view>
     <view class="muted">{{orderCard.paymentMessage}}</view>
   </view>

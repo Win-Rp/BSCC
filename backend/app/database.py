@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   completed_at TEXT,
+  promo_expires_at TEXT,
   expires_at TEXT NOT NULL,
   notify_openid TEXT,
   notify_authorized_at TEXT,
@@ -168,6 +169,7 @@ CREATE TABLE IF NOT EXISTS orders (
   unit_price_cents INTEGER NOT NULL,
   amount_cents INTEGER NOT NULL,
   pay_channel TEXT NOT NULL DEFAULT 'alipay',
+  promo_expires_at TEXT,
   alipay_trade_no TEXT,
   qr_code_url TEXT,
   paid_at TEXT,
@@ -305,7 +307,9 @@ def init_db() -> None:
             schema = mysql_schema()
         conn.executescript(schema)
         _ensure_column(conn, "orders", "pay_channel", "TEXT NOT NULL DEFAULT 'alipay'")
+        _ensure_column(conn, "orders", "promo_expires_at", "TEXT")
         _ensure_column(conn, "orders", "alipay_trade_no", "TEXT")
+        _ensure_column(conn, "tasks", "promo_expires_at", "TEXT")
         _ensure_column(conn, "tasks", "notify_openid", "TEXT")
         _ensure_column(conn, "tasks", "notify_authorized_at", "TEXT")
         _ensure_column(conn, "tasks", "notify_sent_at", "TEXT")

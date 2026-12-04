@@ -1,4 +1,4 @@
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 
 class OrderCreate(BaseModel):
@@ -6,6 +6,7 @@ class OrderCreate(BaseModel):
     contact: str
     pay_channel: str | None = "alipay"
     locale: str | None = None
+    expected_amount_cents: int | None = Field(default=None, ge=1)
 
 
 class RecoverRequest(BaseModel):
@@ -38,6 +39,7 @@ class SettingsUpdate(BaseModel):
     free_b_file_limit: str | int | None = None
     promo_enabled: bool | None = None
     promo_price_per_b_file_cents: str | int | None = None
+    promo_order_countdown_seconds: str | int | None = None
     promo_ends_at: str | None = None
     promo_note: str | None = None
     promo_badge: str | None = None
@@ -88,3 +90,16 @@ class SettingsUpdate(BaseModel):
         if not 1 <= limit <= 10:
             raise ValueError("免费 B 文件上限必须为 1 至 10")
         return limit
+
+    @field_validator("promo_order_countdown_seconds")
+    @classmethod
+    def validate_promo_order_countdown_seconds(cls, value: str | int | None) -> int | None:
+        if value is None:
+            return None
+        try:
+            seconds = int(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("单笔优惠倒计时必须是整数秒") from exc
+        if seconds < 120 or seconds > 86400:
+            raise ValueError("单笔优惠倒计时范围为 120 至 86400 秒")
+        return seconds
